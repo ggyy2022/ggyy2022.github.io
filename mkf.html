@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0"/>
+<title>H5录音</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;}
+body{padding:16px;font-size:15px;background:#fff;}
+.btn{
+    padding:10px 18px;
+    background:#007aff;
+    color:#fff;
+    border:none;
+    border-radius:6px;
+    font-size:15px;
+}
+.btn:disabled{background:#94b8e8;}
+
+table{
+    width:100%;
+    margin-top:24px;
+    border-collapse: collapse;
+}
+th,td{
+    border:1px solid #ddd;
+    padding:10px 6px;
+    text-align:center;
+}
+
+/* HUD遮罩 */
+.recording-hud{
+    position:fixed;
+    left:0;top:0;right:0;bottom:0;
+    background:rgba(0,0,0,0.65);
+    display:none;
+    align-items:center;
+    justify-content:center;
+    z-index:999;
+}
+.hud-box{
+    background:#fff;
+    padding:32px 24px;
+    border-radius:12px;
+    text-align:center;
+    width:80%;
+    max-width:300px;
+}
+.hud-title{
+    font-size:18px;
+    color:#333;
+    margin-bottom:12px;
+}
+.hud-time{
+    font-size:32px;
+    color:#f03e3e;
+    margin-bottom:24px;
+    font-family:monospace;
+}
+.stop-hud-btn{
+    background:#f03e3e;
+}
+</style>
+</head>
+<body>
+    <button class="btn" id="startBtn">开始录音</button>
+
+    <table>
+        <thead>
+            <tr>
+                <th>序号</th>
+                <th>文件名</th>
+                <th>时长</th>
+                <th>大小</th>
+                <th>操作</th>
+            </tr>
+        </thead>
+        <tbody id="tableBody"></tbody>
+    </table>
+
+    <!-- HUD弹窗 -->
+    <div class="recording-hud" id="hudWrap">
+        <div class="hud-box">
+            <div class="hud-title">录音中...</div>
+            <div class="hud-time" id="hudTimer">00:00</div>
+            <button class="btn stop-hud-btn" id="hudStopBtn">停止录音</button>
+        </div>
+    </div>
+
+<script>
+let mediaRecorder = null;
+let audioChunks = [];
+let stream = null;
+let timer = null;
+let startTime = 0;
+const recordList = [];
+
+const startBtn = document.getElementById('startBtn');
+const hudWrap = document.getElementById('hudWrap');
+const hudTimer = document.getElementById('hudTimer');
+const hudStopBtn = document.getElementById('hudStopBtn');
+const tableBody = document.getElementById('tableBody');
+
+// 格式化秒数 → 00:00
+function formatTime(sec){
+    const m = Math.floor(sec / 60);
+    const s = Math.floor(sec % 60);
+    return String(m).padStart(2,'0') + ':' + String(s).padStart(2,'0');
+}
+
+// 文件大小格式化
+function formatSize(bytes){
+    if(bytes < 1024) return bytes + ' B';
+    if(bytes < 1024*1024) return (bytes/1024).toFixed(1)+' KB';
+    return (bytes/(1024*1024)).toFixed(2)+' MB';
+}
+
+// 渲染表格
+function renderTable(){
+    tableBody.innerHTML = '';
+    recordList.forEach((item,idx)=>{
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td>${idx+1}</td>
+            <td>${item.name}</td>
+            <td>${item.durationStr}</td>
+            <td>${item.sizeStr}</td>
+            <td><button class="btn" onclick="playAudio(${idx})">回放</button></td>
+        `;
+        tableBody.appendChild(tr);
+    })
+}
+
+window.playAudio = function(idx){
+    const item = recordList[idx];
+    const audio = new Audio(item.url);
+    audio.play();
+}
+
+// 更新HUD计时
+function updateHudTimer(){
+    const diff = (Date.now() - startTime)/1000;
+    hudTimer.textContent = formatTime(diff);
+}
+
+// 开始录音
+startBtn.onclick = async function(){
+    try{
+        stream = await navigator.mediaDevices.getUserMedia({audio:true});
+        audioChunks = [];
+
+        let mimeType = 'audio/mp4';
+        if(!MediaRecorder.isTypeSupported(mimeType)){
+            mimeType = 'audio/webm';
+        }
+        mediaRecorder = new MediaRecorder(stream, {mimeType});
+
+        mediaRecorder.addEventListener('dataavailable', e=>{
+            if(e.data.size>0) audioChunks.push(e.data);
+        })
+
+        mediaRecorder.start();
+
+        // 显示HUD，启动计时
+        hudWrap.style.display = 'flex';
+        startTime = Date.now();
+        timer = setInterval(updateHudTimer, 500);
+        startBtn.disabled = true;
+    }catch(err){
+        alert('麦克风打开失败！\niOS本地file协议通常不支持麦克风，建议使用HTTPS地址');
+        console.error(err);
+    }
+}
+
+// HUD内停止按钮
+hudStopBtn.onclick = function(){
+    if(!mediaRecorder) return;
+
+    clearInterval(timer);
+    const recordSeconds = (Date.now() - startTime)/1000;
+
+    mediaRecorder.addEventListener('stop', ()=>{
+        const blob = new Blob(audioChunks, {type:mediaRecorder.mimeType});
+        const tempUrl = URL.createObjectURL(blob);
+        const filename = `audio_${new Date().getTime()}`;
+
+        recordList.push({
+            name: filename,
+            blob: blob,
+            url: tempUrl,
+            duration: recordSeconds,
+            durationStr: formatTime(recordSeconds),
+            size: blob.size,
+            sizeStr: formatSize(blob.size)
+        });
+        renderTable();
+    });
+
+    mediaRecorder.stop();
+    stream.getTracks().forEach(t=>t.stop());
+
+    // 隐藏HUD、重置UI
+    hudWrap.style.display = 'none';
+    hudTimer.textContent = '00:00';
+    startBtn.disabled = false;
+}
+</script>
+</body>
+</html>
